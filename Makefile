@@ -23,6 +23,15 @@ endif
 
 REBAR=./rebar3
 
+# The erlang_v8 dependency ships a prebuilt x86-64 `priv/erlang_v8` binary, so
+# only an amd64 image can run custom decoders. On an arm64 host (Apple Silicon)
+# the native build works except for the V8 decoder tests, and an emulated
+# amd64 build does not help under Rosetta: OTP 24's JIT segfaults there and
+# has no flag to turn it off. Set DOCKER_PLATFORM=linux/amd64 only on a host
+# that emulates amd64 with QEMU (or is amd64).
+DOCKER_PLATFORM ?=
+DOCKER_PLATFORM_FLAG = $(if $(DOCKER_PLATFORM),--platform=$(DOCKER_PLATFORM))
+
 compile: | $(grpc_services_directory)
 	BUILD_WITHOUT_QUIC=1 $(REBAR) compile
 	$(REBAR) format
@@ -51,17 +60,18 @@ run: | $(grpc_services_directory)
 	_build/default/rel/router/bin/router foreground
 
 docker-build:
-	docker build -f Dockerfile-CI --force-rm -t quay.io/team-helium/router:local .
+	docker build $(DOCKER_PLATFORM_FLAG) --target runner --force-rm -t ghcr.io/helium/router:local .
 
 docker-docs:
 	docker build -f Dockerfile-docs -t router-docs .
 	docker run --rm -it -v "$(shell pwd):/opt/router" router-docs
 
 docker-test:
-	docker run --rm -it --init --name=helium_router_test quay.io/team-helium/router:local make test
+	docker build $(DOCKER_PLATFORM_FLAG) --target test --force-rm -t ghcr.io/helium/router:test .
+	docker run $(DOCKER_PLATFORM_FLAG) --rm -it --init --name=helium_router_test ghcr.io/helium/router:test make test
 
 docker-run: 
-	docker run --rm -it --init --env-file=.env --network=host --volume=data:/var/data --name=helium_router quay.io/team-helium/router:local
+	docker run $(DOCKER_PLATFORM_FLAG) --rm -it --init --env-file=.env --network=host --volume=data:/var/data --name=helium_router ghcr.io/helium/router:local
 
 docker-exec: 
 	docker exec -it helium_router _build/default/rel/router/bin/router remote_console

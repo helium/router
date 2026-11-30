@@ -1,4 +1,4 @@
-# Helium Router [![Tests](https://github.com/helium/router/actions/workflows/tests.yml/badge.svg)](https://github.com/helium/router/actions/workflows/tests.yml)
+# Helium Router [![CI](https://github.com/helium/router/actions/workflows/ci.yml/badge.svg)](https://github.com/helium/router/actions/workflows/ci.yml)
 
 Helium's LoRa Network Server (LNS) backend.
 
@@ -20,6 +20,10 @@ make docker-test
 
 ```
 
+> On Apple Silicon the V8 custom-decoder tests fail natively: the `erlang_v8`
+> dependency ships an x86-64 binary. An amd64 build under Rosetta does not help
+> either, because OTP 24's JIT crashes there. CI runs on amd64, where they pass.
+
 Optionally
 [debug with sniffer](https://docs.helium.com/use-the-network/run-a-network-server/debug-with-sniffer/)
 to confirm router runtime behavior using a virtual LoRaWAN device and a
@@ -27,7 +31,7 @@ software-based protocol sniffer.
 
 ### Production
 
-Image hosted on https://quay.io/repository/team-helium/router.
+Image hosted on https://github.com/helium/router/pkgs/container/router, built and pushed only for git tags (`ghcr.io/helium/router:<tag>` and `:latest`).
 
 > The `docker-compose` in this repo is an example and only runs `Router` and `metrics server` (via prometheus) please see https://github.com/helium/console to run full LNS stack. 
 

@@ -1043,6 +1043,13 @@ handle_info(
         Plan
     ),
 
+    %% Persist the new session keys before answering. Once the join accept is
+    %% out the device will use them, so the router must already have them: a
+    %% crash between answering and saving would leave the device joined with
+    %% keys the router lost. It also means anything reacting to the join_accept
+    %% event reads the joined device, not the previous one.
+    ok = save_device(DB, CF, Device2),
+
     lager:debug("sending join response ~p", [DownlinkPacket]),
     catch blockchain_state_channel_common:send_response(
         Pid,
@@ -1058,7 +1065,7 @@ handle_info(
     ok = router_device_channels_worker:handle_join(ChannelsWorker, Join),
     _ = erlang:spawn(router_utils, maybe_update_trace, [router_device:id(Device2)]),
     ok = router_utils:event_join_accept(Device2, PubKeyBin, DownlinkPacket, Region),
-    ok = save_and_update(DB, CF, ChannelsWorker, Device2),
+    ok = router_device_channels_worker:handle_device_update(ChannelsWorker, Device2),
     {noreply, State#state{
         last_dev_nonce = DevNonce,
         join_cache = maps:remove(DevNonce, JoinCache),

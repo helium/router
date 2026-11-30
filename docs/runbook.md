@@ -66,12 +66,13 @@ within its systemd configuration.
 
 ## Install A Release
 
-Published Docker images are
-[tagged](https://quay.io/repository/team-helium/router?tab=tags)
-as `production` or `staging` as appropriate.
+Docker images are published to
+[GHCR](https://github.com/helium/router/pkgs/container/router)
+only when a git tag is pushed, as `ghcr.io/helium/router:<tag>` and
+`ghcr.io/helium/router:latest`.
 
-Once updated in that repository, the next start of the Docker container
-should fetch the appropriate image.
+Point the `image:` in `docker-compose.yaml` at the tag you want (or `latest`)
+and the next start of the Docker container will fetch it.
 
 Restart the service:
 

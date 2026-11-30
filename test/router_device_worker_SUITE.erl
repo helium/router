@@ -418,32 +418,21 @@ device_update_test(Config) ->
     ?assertMatch({error, not_found}, router_device:get_by_id(DB, CF, DeviceID)),
 
     %% Make sure the device has removed itself from the config service after being deleted in Console.
-    receive
-        {router_test_ics_route_service, update_euis, Req} ->
-            AppEui = binary:decode_unsigned(router_device:app_eui(Device0), big),
-            DevEui = binary:decode_unsigned(router_device:dev_eui(Device0), big),
+    Req = receive_removal(update_euis, timer:seconds(2)),
+    AppEui = binary:decode_unsigned(router_device:app_eui(Device0), big),
+    DevEui = binary:decode_unsigned(router_device:dev_eui(Device0), big),
+    ?assertEqual(remove, Req#iot_config_route_update_euis_req_v1_pb.action),
+    EuiPair = Req#iot_config_route_update_euis_req_v1_pb.eui_pair,
+    ?assertEqual(AppEui, EuiPair#iot_config_eui_pair_v1_pb.app_eui),
+    ?assertEqual(DevEui, EuiPair#iot_config_eui_pair_v1_pb.dev_eui),
 
-            ?assertEqual(remove, Req#iot_config_route_update_euis_req_v1_pb.action),
-
-            EuiPair = Req#iot_config_route_update_euis_req_v1_pb.eui_pair,
-            ?assertEqual(AppEui, EuiPair#iot_config_eui_pair_v1_pb.app_eui),
-            ?assertEqual(DevEui, EuiPair#iot_config_eui_pair_v1_pb.dev_eui),
-            ok
-    after timer:seconds(2) -> ct:fail(expected_update_euis)
-    end,
-
-    receive
-        {router_test_ics_route_service, update_skfs, Req1} ->
-            {ok, {DevAddrInt, NwkKey}} = router_device:devaddr_int_nwk_key(Device0),
-            SessionKey = erlang:binary_to_list(binary:encode_hex(NwkKey)),
-            [Update] = Req1#iot_config_route_skf_update_req_v1_pb.updates,
-
-            ?assertEqual(remove, Update#iot_config_route_skf_update_v1_pb.action),
-            ?assertEqual(DevAddrInt, Update#iot_config_route_skf_update_v1_pb.devaddr),
-            ?assertEqual(SessionKey, Update#iot_config_route_skf_update_v1_pb.session_key),
-            ok
-    after timer:seconds(2) -> ct:fail(expected_skf_update)
-    end,
+    Req1 = receive_removal(update_skfs, timer:seconds(2)),
+    {ok, {DevAddrInt, NwkKey}} = router_device:devaddr_int_nwk_key(Device0),
+    SessionKey = erlang:binary_to_list(binary:encode_hex(NwkKey)),
+    [Update] = Req1#iot_config_route_skf_update_req_v1_pb.updates,
+    ?assertEqual(remove, Update#iot_config_route_skf_update_v1_pb.action),
+    ?assertEqual(DevAddrInt, Update#iot_config_route_skf_update_v1_pb.devaddr),
+    ?assertEqual(SessionKey, Update#iot_config_route_skf_update_v1_pb.session_key),
 
     ok.
 
@@ -480,30 +469,51 @@ device_inactive_update_test(Config) ->
     WSPid ! {is_active, false},
 
     %% Make sure the device has removed itself from the config service after being deleted in Console.
-    receive
-        {router_test_ics_route_service, update_euis, Req} ->
-            AppEui = binary:decode_unsigned(router_device:app_eui(Device0), big),
-            DevEui = binary:decode_unsigned(router_device:dev_eui(Device0), big),
+    Req = receive_removal(update_euis, timer:seconds(2)),
+    AppEui = binary:decode_unsigned(router_device:app_eui(Device0), big),
+    DevEui = binary:decode_unsigned(router_device:dev_eui(Device0), big),
+    ?assertEqual(remove, Req#iot_config_route_update_euis_req_v1_pb.action),
+    EuiPair = Req#iot_config_route_update_euis_req_v1_pb.eui_pair,
+    ?assertEqual(AppEui, EuiPair#iot_config_eui_pair_v1_pb.app_eui),
+    ?assertEqual(DevEui, EuiPair#iot_config_eui_pair_v1_pb.dev_eui),
 
-            ?assertEqual(remove, Req#iot_config_route_update_euis_req_v1_pb.action),
-
-            EuiPair = Req#iot_config_route_update_euis_req_v1_pb.eui_pair,
-            ?assertEqual(AppEui, EuiPair#iot_config_eui_pair_v1_pb.app_eui),
-            ?assertEqual(DevEui, EuiPair#iot_config_eui_pair_v1_pb.dev_eui),
-            ok
-    after timer:seconds(2) -> ct:fail(expected_update_euis)
-    end,
-
-    receive
-        {router_test_ics_route_service, update_skfs, Req1} ->
-            Updates = Req1#iot_config_route_skf_update_req_v1_pb.updates,
-            %% The 3 join attempts were removed
-            ?assertEqual(3, length(Updates)),
-            ok
-    after timer:seconds(2) -> ct:fail(expected_skf_update)
-    end,
+    Req1 = receive_removal(update_skfs, timer:seconds(2)),
+    Updates = Req1#iot_config_route_skf_update_req_v1_pb.updates,
+    %% The 3 join attempts were removed
+    ?assertEqual(3, length(Updates)),
 
     ok.
+
+%% Joining a device sends `add` updates to the config service asynchronously,
+%% so one can still arrive after a test starts listening for the removals that
+%% deleting or deactivating the device sends. Skip anything that is not a
+%% removal instead of failing on it.
+receive_removal(Kind, Timeout) ->
+    Deadline = erlang:monotonic_time(millisecond) + Timeout,
+    receive_removal_until(Kind, Deadline).
+
+receive_removal_until(Kind, Deadline) ->
+    Left = erlang:max(0, Deadline - erlang:monotonic_time(millisecond)),
+    receive
+        {router_test_ics_route_service, Kind, Req} ->
+            case is_removal(Req) of
+                true ->
+                    Req;
+                false ->
+                    ct:pal("skipping ~p that is not a removal: ~p", [Kind, Req]),
+                    receive_removal_until(Kind, Deadline)
+            end
+    after Left -> ct:fail({expected_removal, Kind})
+    end.
+
+is_removal(#iot_config_route_update_euis_req_v1_pb{action = Action}) ->
+    Action == remove;
+is_removal(#iot_config_route_skf_update_req_v1_pb{updates = Updates}) ->
+    Updates =/= [] andalso
+        lists:all(
+            fun(#iot_config_route_skf_update_v1_pb{action = Action}) -> Action == remove end,
+            Updates
+        ).
 
 unjoined_device_update_test(Config) ->
     %% Do not join the test device

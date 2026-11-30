@@ -416,7 +416,12 @@ with_uplink_info_test() ->
     meck:unload(router_decoder_custom_sup),
     ok.
 
-another_test() ->
+%% Evaluating the bad function crashes the V8 process, and erlang_v8 takes
+%% well over eunit's default 5s to report {error, crashed} and restart it.
+another_test_() ->
+    {timeout, 60, fun another/0}.
+
+another() ->
     meck:new(router_decoder_custom_sup, [passthrough]),
     meck:expect(router_decoder_custom_sup, delete, fun(_) -> ok end),
 

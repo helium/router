@@ -228,7 +228,7 @@ init_per_testcase(TestCase, Config) ->
 end_per_testcase(_TestCase, Config) ->
     %% Clean up router_blockchain to avoid old chain from previous test
     _ = persistent_term:erase(router_blockchain),
-    catch libp2p_swarm:stop(proplists:get_value(swarm, Config)),
+    ok = stop_swarm(proplists:get_value(swarm, Config)),
     ElliPid = proplists:get_value(elli, Config),
     {ok, Acceptors} = elli:get_acceptors(ElliPid),
     ok = elli:stop(ElliPid),
@@ -291,6 +291,29 @@ start_swarm(BaseDir, Name, Port) ->
     libp2p_swarm:listen(Swarm, "/ip4/0.0.0.0/tcp/" ++ erlang:integer_to_list(Port)),
     ct:pal("created swarm ~p @ ~p p2p address=~p", [Name, Swarm, libp2p_swarm:p2p_address(Swarm)]),
     {Swarm, Keys}.
+
+%% libp2p_swarm:stop/1 can fail part way through (or time out) and leave the
+%% swarm supervisor running, still registered under the test case name. The
+%% same test case in the next group (chain_alive, then chain_dead) then fails
+%% in init_per_testcase with {already_started, Pid}. Kill whatever survives.
+stop_swarm(undefined) ->
+    ok;
+stop_swarm(Swarm) ->
+    Ref = erlang:monitor(process, Swarm),
+    _ = (catch libp2p_swarm:stop(Swarm)),
+    case erlang:is_process_alive(Swarm) of
+        true ->
+            ct:pal("swarm ~p survived libp2p_swarm:stop/1, killing it", [Swarm]),
+            erlang:exit(Swarm, kill),
+            receive
+                {'DOWN', Ref, process, Swarm, _} -> ok
+            after 5000 -> ok
+            end;
+        false ->
+            ok
+    end,
+    erlang:demonitor(Ref, [flush]),
+    ok.
 
 add_oui(Config) ->
     case router_blockchain:is_chain_dead() of

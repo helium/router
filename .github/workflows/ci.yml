@@ -1,0 +1,283 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["master"]
+  push:
+    branches: ["master"]
+    tags: ["*"]
+  workflow_dispatch:
+
+jobs:
+  compute-base-build-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.out.outputs.tag }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Create Tag
+        id: out
+        run: echo "tag=${{ hashFiles('Dockerfile') }}" >> "$GITHUB_OUTPUT"
+
+  build-base:
+    needs: compute-base-build-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CACHE_HIT: false
+      IMAGE: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull Cached base Image
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "CACHE_HIT=true" >> "$GITHUB_ENV"
+          else
+            echo "CACHE_HIT=false" >> "$GITHUB_ENV"
+          fi
+      - name: Set up Docker Buildx
+        if: env.CACHE_HIT == 'false'
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
+      - name: Build and Push base Image (if not cached)
+        if: env.CACHE_HIT == 'false'
+        uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7
+        with:
+          context: .
+          file: Dockerfile
+          target: base
+          push: true
+          tags: ${{ env.IMAGE }}
+
+  build:
+    runs-on: ubuntu-latest
+    needs: [compute-base-build-tag, build-base]
+    container:
+      image: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Cache _build Directory
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            _build
+            src/grpc/autogen
+          key: build_cache-${{ hashFiles('rebar.config','rebar.lock','config/grpc_gen.config') }}
+          restore-keys: |
+            build_cache-
+      - name: build
+        run: make
+      - name: build test
+        run: ./rebar3 as test compile
+
+  xref:
+    needs: [compute-base-build-tag, build-base, build]
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-xref
+      cancel-in-progress: true
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Restore cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            _build
+            src/grpc/autogen
+          key: build_cache-${{ hashFiles('rebar.config','rebar.lock','config/grpc_gen.config') }}
+          restore-keys: |
+            build_cache-
+      - name: xref
+        run: ./rebar3 xref
+
+  eunit:
+    needs: [compute-base-build-tag, build-base, build]
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-eunit
+      cancel-in-progress: true
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Restore cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            _build
+            src/grpc/autogen
+          key: build_cache-${{ hashFiles('rebar.config','rebar.lock','config/grpc_gen.config') }}
+          restore-keys: |
+            build_cache-
+      - name: eunit
+        run: ./rebar3 eunit -v
+
+  dialyzer:
+    needs: [compute-base-build-tag, build-base, build]
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-dialyzer
+      cancel-in-progress: true
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Restore cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            _build
+            src/grpc/autogen
+          key: build_cache-${{ hashFiles('rebar.config','rebar.lock','config/grpc_gen.config') }}
+          restore-keys: |
+            build_cache-
+      - name: dialyzer
+        run: ./rebar3 dialyzer
+
+  suites:
+    runs-on: ubuntu-latest
+    outputs:
+      test_suites: ${{ steps.gen_test_suites.outputs.test_suites }}
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: gen_test_suites
+        id: gen_test_suites
+        run: |
+          SUITES="["
+          for F in ./test/*_SUITE.erl; do
+            SUITES+="\"$(basename "$F")\","
+          done
+          SUITES=${SUITES%,}
+          SUITES+="]"
+          echo "test_suites=${SUITES}" >> "$GITHUB_OUTPUT"
+
+  ct:
+    needs: [compute-base-build-tag, build-base, build, suites]
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: "${{ fromJSON(needs.suites.outputs.test_suites) }}"
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-ct-${{ matrix.suite }}
+      cancel-in-progress: true
+    env:
+      IC_APP_NAME: ${{ secrets.IC_APP_NAME }}
+      IC_SCOPE_ID: ${{ secrets.IC_SCOPE_ID }}
+      IC_API_KEY: ${{ secrets.IC_API_KEY }}
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Restore cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            _build
+            src/grpc/autogen
+          key: build_cache-${{ hashFiles('rebar.config','rebar.lock','config/grpc_gen.config') }}
+          restore-keys: |
+            build_cache-
+      - name: ct
+        run: CT_LAGER=DEBUG ./rebar3 ct --suite=${{ matrix.suite }} --readable=true
+
+  release:
+    needs: [compute-base-build-tag, build-base, build]
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/base:${{ needs.compute-base-build-tag.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-release
+      cancel-in-progress: true
+    steps:
+      - name: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Restore cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            _build
+            src/grpc/autogen
+          key: build_cache-${{ hashFiles('rebar.config','rebar.lock','config/grpc_gen.config') }}
+          restore-keys: |
+            build_cache-
+      - name: release
+        # The relx overlay copies priv/genesis, which the Dockerfile stages from
+        # priv/genesis.<net>; mirror that for mainnet here.
+        run: |
+          cp priv/genesis.mainnet priv/genesis
+          make rel
+
+  build-image:
+    needs: [xref, eunit, dialyzer, ct, release]
+    if: ${{ !failure() && !cancelled() && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-build-image
+      cancel-in-progress: true
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
+      - name: Build and Push App Image
+        uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7
+        with:
+          context: .
+          file: Dockerfile
+          target: runner
+          # erlang_v8 ships an x86-64 binary, so the image is amd64 only.
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            ROUTER_VERSION=${{ github.ref_name }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest

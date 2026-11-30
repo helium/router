@@ -1,3 +1,5 @@
 _build/
 log/
 data/
+.claude/
+src/grpc/autogen/

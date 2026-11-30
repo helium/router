@@ -825,7 +825,9 @@ mqtt_update_test(Config) ->
     ok = test_utils:ignore_messages(),
 
     %% Switching endpoint channel should restart (back to sub topic 0)
-    Endpoint = <<"mqtt://broker.hivemq.com:1883">>,
+    %% Any public broker other than the one above; broker.hivemq.com no longer
+    %% answers on 1883.
+    Endpoint = <<"mqtt://test.mosquitto.org:1883">>,
     MQTTChannel1 = #{
         <<"type">> => <<"mqtt">>,
         <<"credentials">> => #{

@@ -149,6 +149,7 @@ init_from_db_test() ->
     Dir = test_utils:tmp_dir("init_from_db_test"),
     {ok, Pid} = router_db:start_link([Dir]),
     ok = init(),
+    FakeSup = start_fake_router_sup(),
     ID = router_utils:uuid_v4(),
     Device0 = router_device:new(ID),
     DevAddr0 = <<"devaddr0">>,
@@ -188,10 +189,23 @@ init_from_db_test() ->
     ?assertEqual([Device2], ?MODULE:get_by_devaddr(DevAddr1)),
     ?assertEqual([Device2], ?MODULE:get_by_devaddr(DevAddr2)),
 
+    FakeSup ! stop,
     gen_server:stop(Pid),
     ets:delete(?ETS),
     ets:delete(?DEVADDR_ETS),
     ok.
+
+%% make_devaddr_table/1 makes router_sup the heir of every devaddr table, and
+%% ets:new/2 rejects an undefined heir, so outside the running app the indexing
+%% process crashes and get_by_devaddr/1 finds nothing. Stand in for router_sup.
+start_fake_router_sup() ->
+    FakeSup = erlang:spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    true = erlang:register(router_sup, FakeSup),
+    FakeSup.
 
 get_save_delete_test() ->
     Dir = test_utils:tmp_dir("get_save_delete_test"),
